@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Studio · Lampglasses</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffd098">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=League+Spartan:wght@700;800&display=swap">
+<link rel="stylesheet" href="/site.css">
+<style>
+main .wrap{padding-block:1.5rem 4rem;display:flex;flex-direction:column;gap:2.5rem;max-width:46rem}
+a.btn{color:var(--ink);text-decoration:none}
+a.btn:hover{color:var(--cream)}
+.who{color:var(--mute);font-size:.9rem;font-weight:500}
+.panel{display:flex;flex-direction:column;gap:1rem}
+.posts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.posts li{display:flex;gap:.9rem;align-items:center;padding:.8rem 0;border-top:2px solid var(--ink)}
+.posts img{width:4.2rem;height:4.2rem;object-fit:cover;flex:none;background:var(--cream-2)}
+.posts .meta{flex:1;min-width:0;display:flex;flex-direction:column}
+.posts .meta b{overflow-wrap:anywhere}
+.posts .acts{display:flex;flex-wrap:wrap;gap:.35rem;justify-content:flex-end}
+.posts .btn{padding:.3rem .7rem;font-size:.82rem}
+.btn.danger{border-color:var(--red);color:var(--red)}
+.btn.danger:hover,.btn.danger.sure{background:var(--red);color:var(--cream)}
+.hiddenpost{opacity:.55}
+.btn[disabled]{opacity:.5;cursor:default}
+.formacts{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="mark" href="/">Lampglasses</a>
+  <span class="who" id="who"></span>
+  <a class="btn" href="/">View site</a>
+</div></header>
+
+<main><div class="wrap">
+  <p class="err" id="gate" hidden></p>
+
+  <section class="panel" id="editor" hidden>
+    <h2 id="formTitle">Add work</h2>
+    <form id="postForm" novalidate>
+      <label class="drop" for="files" id="dropBox">
+        <strong>Choose photos</strong>
+        <span class="note">From the camera roll or a laptop folder. The first one is the cover. Up to 10.</span><br>
+        <input id="files" type="file" accept="image/*" multiple>
+      </label>
+      <div class="thumbs" id="thumbs"></div>
+      <div class="row">
+        <div class="f"><label class="label" for="pTitle">Title</label><input id="pTitle" maxlength="80" autocomplete="off"></div>
+        <div class="f"><label class="label" for="pCat">Category</label>
+          <select id="pCat"><option>Illustration</option><option>Flash</option><option>Practice skin</option></select></div>
+      </div>
+      <div class="f"><label class="label" for="pMedium">Medium and size</label><input id="pMedium" maxlength="80" placeholder="Alcohol marker and pen, 9 × 12 in" autocomplete="off"></div>
+      <div class="f"><label class="label" for="pCap">Caption</label><textarea id="pCap" maxlength="400"></textarea></div>
+      <div class="row">
+        <div class="f"><label class="label" for="pIg">Instagram post link (optional)</label><input id="pIg" type="url" inputmode="url" placeholder="https://www.instagram.com/p/…"></div>
+        <div class="f"><label class="label" for="pTt">TikTok link (optional)</label><input id="pTt" type="url" inputmode="url" placeholder="https://www.tiktok.com/@…"></div>
+      </div>
+      <p class="err" id="pErr" role="alert" hidden></p>
+      <div class="formacts">
+        <button class="btn go" id="submitBtn" type="submit">Publish</button>
+        <button class="btn" id="cancelEdit" type="button" hidden>Cancel</button>
+        <span class="note" id="progress" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel" id="listPanel" hidden>
+    <h2>On the site</h2>
+    <p class="note" id="listNote"></p>
+    <ul class="posts" id="posts"></ul>
+  </section>
+</div></main>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+const FULL_MAX = 2400, THUMB_MAX = 900, MAX_IMAGES = 10;
+const $ = id => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  Object.assign(n, props || {});
+  kids.forEach(k => n.append(k));
+  return n;
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 4200);
+}
+async function api(path, opts) {
+  const r = await fetch("/api/admin" + path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+
+let posts = [], picked = [], editing = null;
+
+// Shrink photos in the browser: phone photos are huge, and this also turns them into plain JPEGs.
+async function load(file) {
+  if ("createImageBitmap" in window) {
+    try { return await createImageBitmap(file, { imageOrientation: "from-image" }); } catch {}
+  }
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error("“" + file.name + "” could not be read as a photo."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function shrink(src, max, quality) {
+  const sw = src.width, sh = src.height, k = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  const c = el("canvas", { width: w, height: h });
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // transparent areas become white, not black
+  ctx.drawImage(src, 0, 0, w, h);
+  return new Promise((res, rej) => c.toBlob(b => b ? res({ blob: b, w, h }) : rej(new Error("A photo could not be prepared.")), "image/jpeg", quality));
+}
+
+$("files").addEventListener("change", e => {
+  picked = [...e.target.files].filter(f => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name)).slice(0, MAX_IMAGES);
+  $("thumbs").replaceChildren(...picked.map(f => el("img", { src: URL.createObjectURL(f), alt: "Selected photo" })));
+});
+
+function showError(m) { const e = $("pErr"); e.textContent = m; e.hidden = !m; }
+function resetForm() {
+  editing = null; picked = [];
+  $("postForm").reset(); $("thumbs").replaceChildren();
+  $("formTitle").textContent = "Add work"; $("submitBtn").textContent = "Publish";
+  $("dropBox").hidden = false; $("cancelEdit").hidden = true; $("progress").textContent = ""; showError("");
+}
+function startEdit(p) {
+  editing = p.id;
+  $("pTitle").value = p.title; $("pCat").value = p.category; $("pMedium").value = p.medium;
+  $("pCap").value = p.caption; $("pIg").value = p.instagram_url; $("pTt").value = p.tiktok_url;
+  $("formTitle").textContent = "Edit “" + p.title + "”"; $("submitBtn").textContent = "Save changes";
+  $("dropBox").hidden = true; $("thumbs").replaceChildren(); $("cancelEdit").hidden = false; showError("");
+  $("editor").scrollIntoView({ block: "start" });
+}
+$("cancelEdit").onclick = resetForm;
+
+$("postForm").addEventListener("submit", async e => {
+  e.preventDefault(); showError("");
+  const fields = {
+    title: $("pTitle").value.trim(), category: $("pCat").value, medium: $("pMedium").value.trim(),
+    caption: $("pCap").value.trim(), instagram_url: $("pIg").value.trim(), tiktok_url: $("pTt").value.trim(),
+  };
+  if (!editing && !picked.length) return showError("Choose at least one photo first.");
+  if (!fields.title) return showError("Give the piece a title.");
+  const btn = $("submitBtn"); btn.disabled = true;
+  try {
+    if (editing) {
+      await api("/posts/" + editing, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) });
+      toast("Saved.");
+    } else {
+      const form = new FormData();
+      Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+      for (let i = 0; i < picked.length; i++) {
+        $("progress").textContent = "Preparing photo " + (i + 1) + " of " + picked.length + "…";
+        const src = await load(picked[i]);
+        const full = await shrink(src, FULL_MAX, 0.9), thumb = await shrink(src, THUMB_MAX, 0.82);
+        form.append("full", full.blob, "full.jpg"); form.append("thumb", thumb.blob, "thumb.jpg");
+        form.append("w", full.w); form.append("h", full.h);
+      }
+      $("progress").textContent = "Uploading…";
+      await api("/posts", { method: "POST", body: form });
+      toast("Published. It is on the site now.");
+    }
+    resetForm();
+    await refresh();
+  } catch (err) {
+    showError(err.message); $("progress").textContent = "";
+  } finally { btn.disabled = false; }
+});
+
+function renderList() {
+  const ul = $("posts"); ul.replaceChildren();
+  $("listNote").textContent = posts.length ? "" : "Nothing yet. The first piece you publish shows up here.";
+  posts.forEach(p => {
+    const hide = el("button", { type: "button", className: "btn", textContent: p.published ? "Hide" : "Show" });
+    hide.onclick = async () => {
+      try { await api("/posts/" + p.id, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ published: !p.published }) }); toast(p.published ? "Hidden from the site." : "Back on the site."); await refresh(); }
+      catch (err) { toast(err.message); }
+    };
+    const edit = el("button", { type: "button", className: "btn", textContent: "Edit" });
+    edit.onclick = () => startEdit(p);
+    const del = el("button", { type: "button", className: "btn danger", textContent: "Delete" });
+    del.onclick = async () => {
+      if (!del.classList.contains("sure")) { // second tap confirms
+        del.classList.add("sure"); del.textContent = "Tap again to delete";
+        setTimeout(() => { del.classList.remove("sure"); del.textContent = "Delete"; }, 4000);
+        return;
+      }
+      try { await api("/posts/" + p.id, { method: "DELETE" }); toast("Deleted."); if (editing === p.id) resetForm(); await refresh(); }
+      catch (err) { toast(err.message); }
+    };
+    ul.append(el("li", { className: p.published ? "" : "hiddenpost" },
+      el("img", { src: "/img/" + p.images[0].thumb, alt: "" }),
+      el("span", { className: "meta" }, el("b", { textContent: p.title }),
+        el("span", { className: "label", textContent: p.category + (p.published ? "" : " · hidden") })),
+      el("span", { className: "acts" }, edit, hide, del)));
+  });
+}
+async function refresh() { posts = await api("/posts"); renderList(); }
+
+(async () => {
+  try {
+    const me = await api("/me");
+    $("who").textContent = "Signed in as " + me.email;
+    $("editor").hidden = false; $("listPanel").hidden = false;
+    await refresh();
+  } catch (err) {
+    const g = $("gate"); g.textContent = err.message; g.hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

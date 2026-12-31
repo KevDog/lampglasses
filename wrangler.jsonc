@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "lampglasses",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/img/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "lampglasses", "database_id": "34ba4a12-7f41-47c5-b135-8a352ce2db4c" }
+  ],
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "lampglasses-media" }
+  ],
+  "vars": {
+    // Cloudflare Access settings for the Studio. Until both are filled in, the Studio API refuses everyone.
+    "TEAM_DOMAIN": "",   // https://<your-team-name>.cloudflareaccess.com
+    "POLICY_AUD": "",    // Application Audience (AUD) tag of the Access application
+    "ALLOWED_EMAILS": "" // optional, comma separated; extra check on top of the Access policy
+  }
+}
