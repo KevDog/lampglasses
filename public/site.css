@@ -130,3 +130,5 @@ form{display:flex;flex-direction:column;gap:1rem}
 .foot-links a{color:var(--mute)}
 .mail a{color:inherit;font:700 1.1rem var(--body);overflow-wrap:anywhere}
 
+
+[hidden]{display:none!important}

@@ -6,8 +6,10 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute lampglasses --local --file schema.sql",
-    "db:remote": "wrangler d1 execute lampglasses --remote --file schema.sql"
+    "db:remote": "wrangler d1 execute lampglasses --remote --file schema.sql",
+    "hash-password": "node scripts/hash-password.mjs"
   },
-  "dependencies": { "jose": "^6.0.0" },
-  "devDependencies": { "wrangler": "^4.20.0" }
+  "devDependencies": {
+    "wrangler": "^4.20.0"
+  }
 }

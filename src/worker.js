@@ -1,5 +1,3 @@
-import { jwtVerify, createRemoteJWKSet } from "jose";
-
 const CATEGORIES = ["Illustration", "Flash", "Practice skin"];
 const TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -7,7 +5,12 @@ const MAX_IMAGES = 10;
 const IMG_KEY = /^[0-9a-f-]{36}\/\d{1,2}-(full|thumb)\.(jpg|png|webp)$/;
 const ID = /^[0-9a-f-]{36}$/;
 
-let jwks; // cached per isolate
+const SESSION_COOKIE = "lg_session";
+const SESSION_DAYS = 30;
+const LOCK_WINDOW_S = 15 * 60;   // failures are counted over 15 minutes
+const LOCK_PER_IP = 5;           // wrong guesses allowed per address in that window
+const LOCK_GLOBAL = 30;          // wrong guesses allowed from everyone combined
+const enc = new TextEncoder();
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
@@ -20,25 +23,88 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/** Returns the signed-in email, or throws. Fails closed when Access is not configured. */
-async function requireAdmin(request, env, url) {
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (local && env.DEV_BYPASS_AUTH === "true") return "dev@localhost";
+// ---- Studio sign-in: one password, stored only as a PBKDF2 hash in the STUDIO_PASSWORD_HASH secret ----
 
-  if (!env.TEAM_DOMAIN || !env.POLICY_AUD) throw new HttpError(403, "Studio sign-in is not configured yet.");
-  const token = request.headers.get("cf-access-jwt-assertion");
-  if (!token) throw new HttpError(401, "Not signed in.");
-  let payload;
-  try {
-    jwks ??= createRemoteJWKSet(new URL(`${env.TEAM_DOMAIN}/cdn-cgi/access/certs`));
-    ({ payload } = await jwtVerify(token, jwks, { issuer: env.TEAM_DOMAIN, audience: env.POLICY_AUD }));
-  } catch {
-    throw new HttpError(401, "Sign-in expired. Reload the page.");
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const b64url = (bytes) => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+function sameBytes(a, b) { // constant time
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+/** Parses "pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>"; null when missing or malformed. */
+function parseHash(stored) {
+  const m = /^pbkdf2-sha256\$(\d+)\$([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+)$/.exec(String(stored || "").trim());
+  if (!m) return null;
+  const iterations = Number(m[1]);
+  if (!(iterations >= 10000 && iterations <= 100000)) return null;
+  try { return { iterations, salt: unb64(m[2]), hash: unb64(m[3]) }; } catch { return null; }
+}
+async function passwordMatches(password, parsed) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: parsed.salt, iterations: parsed.iterations }, key, parsed.hash.length * 8);
+  return sameBytes(new Uint8Array(bits), parsed.hash);
+}
+
+/** Sessions are signed with a key derived from the password hash, so changing the password signs everyone out. */
+async function sessionKey(env) {
+  const raw = await crypto.subtle.digest("SHA-256", enc.encode("lampglasses-session:" + env.STUDIO_PASSWORD_HASH.trim()));
+  return crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+}
+async function signSession(env, exp) {
+  const sig = await crypto.subtle.sign("HMAC", await sessionKey(env), enc.encode("session." + exp));
+  return `${exp}.${b64url(sig)}`;
+}
+function readCookie(request, name) {
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
   }
-  const email = String(payload.email || "").toLowerCase();
-  const allowed = (env.ALLOWED_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (!email || (allowed.length && !allowed.includes(email))) throw new HttpError(403, "This account cannot use the Studio.");
-  return email;
+  return "";
+}
+const cookieHeader = (value, maxAge) =>
+  `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+
+/** Throws unless the request carries a valid session. Fails closed when no password is configured. */
+async function requireAdmin(request, env) {
+  if (!parseHash(env.STUDIO_PASSWORD_HASH)) throw new HttpError(403, "The Studio password has not been set up yet.");
+  const token = readCookie(request, SESSION_COOKIE);
+  const dot = token.indexOf(".");
+  const exp = Number(token.slice(0, dot));
+  if (dot < 1 || !Number.isInteger(exp) || exp <= Math.floor(Date.now() / 1000)) throw new HttpError(401, "Not signed in.");
+  const expected = await signSession(env, exp);
+  if (!sameBytes(enc.encode(token), enc.encode(expected))) throw new HttpError(401, "Not signed in.");
+}
+
+async function login(request, env) {
+  const parsed = parseHash(env.STUDIO_PASSWORD_HASH);
+  if (!parsed) throw new HttpError(403, "The Studio password has not been set up yet.");
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const now = Math.floor(Date.now() / 1000), since = now - LOCK_WINDOW_S;
+
+  const counts = await env.DB.prepare(
+    "SELECT COUNT(*) AS total, COALESCE(SUM(ip = ?1), 0) AS mine FROM auth_failures WHERE at > ?2"
+  ).bind(ip, since).first();
+  if (counts.mine >= LOCK_PER_IP || counts.total >= LOCK_GLOBAL) {
+    throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
+  }
+
+  const body = await request.json().catch(() => null);
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (!password || password.length > 200 || !(await passwordMatches(password, parsed))) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM auth_failures WHERE at <= ?").bind(since),
+      env.DB.prepare("INSERT INTO auth_failures (ip, at) VALUES (?, ?)").bind(ip, now),
+    ]);
+    throw new HttpError(401, "Wrong password.");
+  }
+  await env.DB.prepare("DELETE FROM auth_failures WHERE ip = ?").bind(ip).run();
+  const maxAge = SESSION_DAYS * 86400;
+  return json({ ok: true }, 200, { "set-cookie": cookieHeader(await signSession(env, now + maxAge), maxAge) });
 }
 
 function cleanText(value, max, name, required = false) {
@@ -182,12 +248,23 @@ async function handle(request, env) {
     return json(results.map(rowToPost), 200, { "cache-control": "public, max-age=30" });
   }
 
-  if (path.startsWith("/api/admin/")) {
-    // Changes must come from this site's own pages.
-    if (method !== "GET" && request.headers.get("origin") !== url.origin) throw new HttpError(403, "Request refused.");
-    const email = await requireAdmin(request, env, url);
+  // Anything that changes state must come from this site's own pages.
+  const sameOrigin = request.headers.get("origin") === url.origin;
 
-    if (path === "/api/admin/me" && method === "GET") return json({ email });
+  if (path === "/api/login" && method === "POST") {
+    if (!sameOrigin) throw new HttpError(403, "Request refused.");
+    return login(request, env);
+  }
+  if (path === "/api/logout" && method === "POST") {
+    if (!sameOrigin) throw new HttpError(403, "Request refused.");
+    return json({ ok: true }, 200, { "set-cookie": cookieHeader("", 0) });
+  }
+
+  if (path.startsWith("/api/admin/")) {
+    if (method !== "GET" && !sameOrigin) throw new HttpError(403, "Request refused.");
+    await requireAdmin(request, env);
+
+    if (path === "/api/admin/me" && method === "GET") return json({ ok: true });
     if (path === "/api/admin/posts" && method === "GET") {
       const { results } = await env.DB.prepare("SELECT * FROM posts ORDER BY created_at DESC").all();
       return json(results.map(rowToPost));

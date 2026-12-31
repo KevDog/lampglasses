@@ -13,7 +13,6 @@
 main .wrap{padding-block:1.5rem 4rem;display:flex;flex-direction:column;gap:2.5rem;max-width:46rem}
 a.btn{color:var(--ink);text-decoration:none}
 a.btn:hover{color:var(--cream)}
-.who{color:var(--mute);font-size:.9rem;font-weight:500}
 .panel{display:flex;flex-direction:column;gap:1rem}
 .posts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .posts li{display:flex;gap:.9rem;align-items:center;padding:.8rem 0;border-top:2px solid var(--ink)}
@@ -32,12 +31,19 @@ a.btn:hover{color:var(--cream)}
 <body>
 <header class="top"><div class="wrap">
   <a class="mark" href="/">Lampglasses</a>
-  <span class="who" id="who"></span>
   <a class="btn" href="/">View site</a>
+  <button class="btn" id="signOut" type="button" hidden>Sign out</button>
 </div></header>
 
 <main><div class="wrap">
-  <p class="err" id="gate" hidden></p>
+  <section class="panel" id="loginPanel" hidden>
+    <h2>Studio</h2>
+    <form id="loginForm" novalidate>
+      <div class="f"><label class="label" for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
+      <p class="err" id="loginErr" role="alert" hidden></p>
+      <div><button class="btn go" id="loginBtn" type="submit">Sign in</button></div>
+    </form>
+  </section>
 
   <section class="panel" id="editor" hidden>
     <h2 id="formTitle">Add work</h2>
@@ -90,12 +96,40 @@ function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 4200);
 }
-async function api(path, opts) {
-  const r = await fetch("/api/admin" + path, opts);
+async function call(url, opts) {
+  const r = await fetch(url, opts);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  if (!r.ok) {
+    if (r.status === 401 && url.startsWith("/api/admin")) showLogin(); // session ended
+    throw new Error(data.error || "Something went wrong. Try again.");
+  }
   return data;
 }
+const api = (path, opts) => call("/api/admin" + path, opts);
+
+function showLogin(message) {
+  $("editor").hidden = true; $("listPanel").hidden = true; $("signOut").hidden = true;
+  $("loginPanel").hidden = false;
+  const e = $("loginErr"); e.textContent = message || ""; e.hidden = !message;
+}
+async function showStudio() {
+  $("loginPanel").hidden = true; $("editor").hidden = false; $("listPanel").hidden = false; $("signOut").hidden = false;
+  await refresh();
+}
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("loginBtn"); btn.disabled = true;
+  try {
+    await call("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("pw").value }) });
+    $("pw").value = "";
+    await showStudio();
+  } catch (err) { showLogin(err.message); }
+  finally { btn.disabled = false; }
+});
+$("signOut").onclick = async () => {
+  try { await call("/api/logout", { method: "POST" }); } catch {}
+  showLogin();
+};
 
 let posts = [], picked = [], editing = null;
 
@@ -208,14 +242,8 @@ function renderList() {
 async function refresh() { posts = await api("/posts"); renderList(); }
 
 (async () => {
-  try {
-    const me = await api("/me");
-    $("who").textContent = "Signed in as " + me.email;
-    $("editor").hidden = false; $("listPanel").hidden = false;
-    await refresh();
-  } catch (err) {
-    const g = $("gate"); g.textContent = err.message; g.hidden = false;
-  }
+  try { await api("/me"); await showStudio(); }
+  catch (err) { showLogin(/not signed in/i.test(err.message) ? "" : err.message); }
 })();
 </script>
 </body>
