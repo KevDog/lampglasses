@@ -17,7 +17,7 @@
   ],
   "vars": {
     // Cloudflare Access settings for the Studio. Until both are filled in, the Studio API refuses everyone.
-    "TEAM_DOMAIN": "",   // https://<your-team-name>.cloudflareaccess.com
+    "TEAM_DOMAIN": "https://restless-frog-3eb3.cloudflareaccess.com", // https://<your-team-name>.cloudflareaccess.com
     "POLICY_AUD": "86a5d2a4305ac700f3aa046e11090843cfe1e8bc34af6ffc1316d196941bbd42", // Application Audience (AUD) tag of the Access application
     "ALLOWED_EMAILS": "" // optional, comma separated; extra check on top of the Access policy
   }
