@@ -154,7 +154,8 @@ function render() {
   renderFilters();
   const wall = $("wall"); wall.replaceChildren();
   const list = posts.filter(p => filter === "All" || p.category === filter);
-  if (!posts.length) wall.append(el("p", { className: "empty", textContent: "New work is going up soon. Until then, it is all on Instagram." }));
+  if (!posts.length) wall.append(el("p", { className: "empty" }, "New work is going up soon. Until then, it is all on ",
+    el("a", { href: "https://www.instagram.com/lampglasses_art/", rel: "noopener", textContent: "Instagram" }), "."));
   list.forEach(p => {
     const a = el("a", { className: "tile", href: "/work/" + p.id }, ...art(p),
       el("span", { className: "cap" }, el("b", { textContent: p.title }), el("small", { textContent: p.category })));

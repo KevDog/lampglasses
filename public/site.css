@@ -132,3 +132,4 @@ form{display:flex;flex-direction:column;gap:1rem}
 
 
 [hidden]{display:none!important}
+.wall .empty{column-span:all;margin:0}
