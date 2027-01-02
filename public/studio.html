@@ -17,6 +17,8 @@ a.btn:hover{color:var(--cream)}
 .posts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
 .posts li{display:flex;gap:.9rem;align-items:center;padding:.8rem 0;border-top:2px solid var(--ink)}
 .posts img{width:4.2rem;height:4.2rem;object-fit:cover;flex:none;background:var(--cream-2)}
+.posts .thumblink{flex:none;display:block;line-height:0}
+.posts .thumblink:hover img{outline:3px solid var(--red);outline-offset:2px}
 .posts .meta{flex:1;min-width:0;display:flex;flex-direction:column}
 .posts .meta b{overflow-wrap:anywhere}
 .posts .acts{display:flex;flex-wrap:wrap;gap:.35rem;justify-content:flex-end}
@@ -211,6 +213,14 @@ $("postForm").addEventListener("submit", async e => {
   } finally { btn.disabled = false; }
 });
 
+// The thumbnail opens the piece's own page on the site. Hidden pieces have no public page, so theirs is not a link.
+function thumbFor(p) {
+  const img = el("img", { src: "/img/" + p.images[0].thumb, alt: "" });
+  if (!p.published) return img;
+  const a = el("a", { className: "thumblink", href: "/work/" + p.id, target: "_blank", rel: "noopener", title: "View on the site" }, img);
+  a.setAttribute("aria-label", "View “" + p.title + "” on the site");
+  return a;
+}
 function renderList() {
   const ul = $("posts"); ul.replaceChildren();
   $("listNote").textContent = posts.length ? "" : "Nothing yet. The first piece you publish shows up here.";
@@ -233,7 +243,7 @@ function renderList() {
       catch (err) { toast(err.message); }
     };
     ul.append(el("li", { className: p.published ? "" : "hiddenpost" },
-      el("img", { src: "/img/" + p.images[0].thumb, alt: "" }),
+      thumbFor(p),
       el("span", { className: "meta" }, el("b", { textContent: p.title }),
         el("span", { className: "label", textContent: p.category + (p.published ? "" : " · hidden") })),
       el("span", { className: "acts" }, edit, hide, del)));
