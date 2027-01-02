@@ -3,6 +3,8 @@
   "name": "lampglasses",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
+  // Keep variables that were added in the Cloudflare dashboard; without this, every deploy deletes them.
+  "keep_vars": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
